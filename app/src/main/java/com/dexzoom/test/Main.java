@@ -1,15 +1,27 @@
 package com.dexzoom.test;
-import android.app.*;import android.os.*;import android.content.*;import android.graphics.*;import android.hardware.display.*;import android.media.projection.*;import android.view.*;import android.widget.*;
+import android.app.Activity;
+import android.os.Bundle;
+import android.content.Intent;
+import android.provider.Settings;
+import android.graphics.*;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
+import android.widget.*;
+import android.accessibilityservice.AccessibilityService;
 public class Main extends Activity {
- TextView status; TextureView preview; MediaProjectionManager manager;
- public void onCreate(Bundle b){super.onCreate(b); LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setBackgroundColor(Color.BLACK);l.setPadding(16,16,16,16);setContentView(l);status=new TextView(this);status.setTextColor(Color.WHITE);status.setTextSize(24);status.setText("Тест захвата. Экран приложения: "+getDisplay().getDisplayId());l.addView(status);button(l,"Тест ×2",()->{if(!preview.isAvailable()){status.setText("Подождите готовности окна");return;}startActivityForResult(manager.createScreenCaptureIntent(),42);});button(l,"Сброс",()->{stopService(new Intent(this,Capture.class));preview.setTransform(new Matrix());status.setText("Захват остановлен");});preview=new TextureView(this);l.addView(preview,new LinearLayout.LayoutParams(-1,0,1));manager=getSystemService(MediaProjectionManager.class);}
- void button(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setTextSize(28);b.setTextColor(Color.WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff303030));b.setAllCaps(false);l.addView(b);b.setOnClickListener(v->r.run());}
- protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req!=42||result!=RESULT_OK||data==null)return;if(!preview.isAvailable())return;int w=preview.getWidth(),h=preview.getHeight();preview.getSurfaceTexture().setDefaultBufferSize(w,h);Capture.output=new Surface(preview.getSurfaceTexture());Matrix m=new Matrix();m.setScale(2,2,w/2f,h/2f);preview.setTransform(m);Intent i=new Intent(this,Capture.class);i.putExtra("data",data);i.putExtra("result",result);i.putExtra("w",w);i.putExtra("h",h);startForegroundService(i);status.setText("×2: проверьте, какой экран виден в окне. ID окна: "+getDisplay().getDisplayId());}
- protected void onDestroy(){stopService(new Intent(this,Capture.class));super.onDestroy();}
- public static class Capture extends Service {
- static Surface output; MediaProjection projection; VirtualDisplay vd;
- public IBinder onBind(Intent i){return null;}
- public int onStartCommand(Intent i,int flags,int id){if(i==null||output==null){stopSelf();return START_NOT_STICKY;}NotificationManager n=getSystemService(NotificationManager.class);n.createNotificationChannel(new NotificationChannel("capture","Захват экрана",NotificationManager.IMPORTANCE_LOW));PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,Capture.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE);if("stop".equals(i.getAction())){stopSelf();return START_NOT_STICKY;}startForeground(1,new Notification.Builder(this,"capture").setSmallIcon(android.R.drawable.ic_menu_view).setContentTitle("DeX Zoom: захват экрана").addAction(android.R.drawable.ic_menu_close_clear_cancel,"Остановить",stop).build());try{projection=getSystemService(MediaProjectionManager.class).getMediaProjection(i.getIntExtra("result",0),i.getParcelableExtra("data"));projection.registerCallback(new MediaProjection.Callback(){public void onStop(){stopSelf();}},new Handler(Looper.getMainLooper()));vd=projection.createVirtualDisplay("DeX Zoom",i.getIntExtra("w",640),i.getIntExtra("h",480),getResources().getDisplayMetrics().densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,output,null,null);}catch(Exception e){stopSelf();}return START_NOT_STICKY;}
- public void onDestroy(){if(vd!=null)vd.release();if(projection!=null)projection.stop();if(output!=null){output.release();output=null;}super.onDestroy();}
- }
+ TextView status; Spinner selector; ImageView image; Display[] displays; Bitmap bitmap; boolean busy;
+ public void onCreate(Bundle b){super.onCreate(b); LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setBackgroundColor(Color.BLACK);l.setPadding(16,16,16,16);setContentView(l);
+ status=new TextView(this);status.setTextColor(Color.WHITE);status.setTextSize(24);l.addView(status);
+ displays=getSystemService(DisplayManager.class).getDisplays();String[] names=new String[displays.length];int selected=0;for(int i=0;i<displays.length;i++){names[i]=displays[i].getName()+" / ID "+displays[i].getDisplayId();if(displays[i].getDisplayId()==getDisplay().getDisplayId())selected=i;}
+ selector=new Spinner(this);selector.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,names){public android.view.View getView(int p,android.view.View v,android.view.ViewGroup parent){TextView t=(TextView)super.getView(p,v,parent);t.setTextColor(Color.WHITE);t.setTextSize(24);return t;}});l.addView(selector);selector.setSelection(selected);
+ button(l,"Разрешить специальные возможности",()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+ button(l,"Один снимок ×2",()->shot());button(l,"Сброс",()->{clear();status.setText("Снимок удалён");});
+ image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);l.addView(image,new LinearLayout.LayoutParams(-1,0,1));status.setText("Выберите внешний дисплей. Только один снимок, без видеозахвата.");}
+ void button(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);b.setTextSize(26);b.setTextColor(Color.WHITE);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff303030));b.setAllCaps(false);l.addView(b);b.setOnClickListener(v->r.run());}
+ void clear(){image.setImageDrawable(null);if(bitmap!=null){bitmap.recycle();bitmap=null;}}
+ void shot(){if(busy)return;if(Zoom.instance==null){status.setText("Включите службу DeX Zoom");return;}int id=displays[selector.getSelectedItemPosition()].getDisplayId();busy=true;status.setText("Снимок дисплея "+id);try{Zoom.instance.takeScreenshot(id,getMainExecutor(),new AccessibilityService.TakeScreenshotCallback(){
+ public void onFailure(int code){busy=false;status.setText("Дисплей "+id+": ошибка "+code);}
+ public void onSuccess(AccessibilityService.ScreenshotResult result){busy=false;android.hardware.HardwareBuffer buffer=result.getHardwareBuffer();Bitmap source=null;try{if(isDestroyed())return;source=Bitmap.wrapHardwareBuffer(buffer,result.getColorSpace()).copy(Bitmap.Config.ARGB_8888,false);int w=source.getWidth(),h=source.getHeight();clear();bitmap=Bitmap.createBitmap(source,w/4,h/4,Math.max(1,w/2),Math.max(1,h/2));image.setImageBitmap(bitmap);status.setText("Дисплей "+id+": снимок "+w+" × "+h+"; центр ×2");}catch(Exception e){status.setText(e.toString());}finally{if(source!=null&&source!=bitmap)source.recycle();buffer.close();}}
+ });}catch(Exception e){busy=false;status.setText(e.toString());}}
+ protected void onDestroy(){clear();super.onDestroy();}
 }
