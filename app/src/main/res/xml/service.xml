@@ -1,1 +1,1 @@
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android" android:canControlMagnification="true" android:accessibilityFeedbackType="feedbackGeneric" android:notificationTimeout="100"/>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android" android:canTakeScreenshot="true" android:accessibilityFeedbackType="feedbackGeneric" android:notificationTimeout="100"/>
